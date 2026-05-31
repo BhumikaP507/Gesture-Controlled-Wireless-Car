@@ -1,0 +1,111 @@
+#include <ESP8266WiFi.h>
+#include <espnow.h>
+
+// Motor Pins
+const int IN1 = 5;  // D1
+const int IN2 = 4;  // D2
+const int IN3 = 0;  // D3
+const int IN4 = 14;  // D4
+
+struct DataStruct {
+    char command;
+};
+DataStruct incomingData;
+
+void onDataRecv(uint8_t * mac, uint8_t *incomingRaw, uint8_t len) {
+  memcpy(&incomingData, incomingRaw, sizeof(incomingData));
+  
+  if (incomingData.command == 'F') moveForward();
+  else if (incomingData.command == 'B') moveBackward();
+  else if (incomingData.command == 'L') turnLeft();
+  else if (incomingData.command == 'R') turnRight();
+  else stopCar(); // This handles 'S' and any undefined state
+}
+
+void setup() {
+  pinMode(IN1, OUTPUT); pinMode(IN2, OUTPUT);
+  pinMode(IN3, OUTPUT); pinMode(IN4, OUTPUT);
+  
+  // Ensure car starts in a stopped state
+  stopCar();
+
+  WiFi.mode(WIFI_STA);
+  if (esp_now_init() != 0) return;
+  
+  esp_now_set_self_role(ESP_NOW_ROLE_SLAVE);
+  esp_now_register_recv_cb(onDataRecv);
+}
+
+// ALL RELAYS ON for Forward
+void moveForward() {
+  digitalWrite(IN1, HIGH); digitalWrite(IN2, HIGH);
+  digitalWrite(IN3, HIGH); digitalWrite(IN4, HIGH);
+}
+
+// ALL RELAYS OFF for Backward
+void moveBackward() {
+  digitalWrite(IN1, LOW); digitalWrite(IN2, LOW);
+  digitalWrite(IN3, LOW); digitalWrite(IN4, LOW);
+}
+
+// D1 & D2 ON, D3 & D4 OFF
+void turnLeft() {
+  digitalWrite(IN1, HIGH); digitalWrite(IN2, HIGH);
+  digitalWrite(IN3, LOW);  digitalWrite(IN4, LOW);
+}
+
+// D1 & D2 OFF, D3 & D4 ON
+void turnRight() {
+  digitalWrite(IN1, LOW);  digitalWrite(IN2, LOW);
+  digitalWrite(IN3, HIGH); digitalWrite(IN4, HIGH);
+}
+
+// D1 & D3 ON, D2 & D4 OFF
+void stopCar() {
+  digitalWrite(IN1, HIGH); digitalWrite(IN2, LOW);
+  digitalWrite(IN3, HIGH); digitalWrite(IN4, LOW);
+}
+
+void loop() {}
+
+
+
+ #include <ESP8266WiFi.h>
+#include <espnow.h>
+#include <Wire.h>
+#include <MPU6050.h>
+
+MPU6050 mpu;
+uint8_t broadcastAddress[] = {0x68, 0xC6, 0x3A, 0xF6, 0x06, 0x97}; // REPLACE WITH RECEIVER MAC ADDRESS
+
+struct DataStruct {
+    char command; // 'F' (Forward), 'B' (Back), 'L' (Left), 'R' (Right), 'S' (Stop)
+};
+DataStruct myData;
+
+void setup() {
+  Serial.begin(115200);
+  Wire.begin(4, 5); // SDA on D2, SCL on D1
+  mpu.initialize();
+  
+  WiFi.mode(WIFI_STA);
+  if (esp_now_init() != 0) return;
+  
+  esp_now_set_self_role(ESP_NOW_ROLE_CONTROLLER);
+  esp_now_add_peer(broadcastAddress, ESP_NOW_ROLE_SLAVE, 1, NULL, 0);
+}
+
+void loop() {
+  int16_t ax, ay, az;
+  mpu.getAcceleration(&ax, &ay, &az);
+
+  // Simple tilt logic based on accelerometer values
+  if (ax > 10000) myData.command = 'F';
+  else if (ax < -10000) myData.command = 'B';
+  else if (ay > 10000) myData.command = 'R';
+  else if (ay < -10000) myData.command = 'L';
+  else myData.command = 'S';
+
+  esp_now_send(broadcastAddress, (uint8_t *) &myData, sizeof(myData));
+  delay(50); 
+}
